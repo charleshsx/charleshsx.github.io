@@ -1,0 +1,809 @@
+/* C–Hue · 光谱导航版（2026-12-19 由「何思贤摄影作品小站」改名）
+   ----------------------------------------------------------------
+   三条原则：
+   ① UI 是无彩的，颜色只属于照片与光谱。底色 = 对应色相的莫兰迪浅色。
+   ② 图片一律按原始比例渲染，容器不留多余高度 —— 图片下方永远没有白边。
+   ③ 留白优先：单屏只放少量作品，宁可空，不要挤。
+   ---------------------------------------------------------------- */
+
+:root{
+  --paper:#FAF8F4;
+  --ink:#1A1A1A; --ink2:#6E6A63; --ink3:#767066;   /* P2-6：原 #9C978E 在纸色上仅 2.74:1；#767066 实测 4.63:1（AA） */
+  --line:rgba(0,0,0,.09);
+  --skel:#EFECE6;
+
+  --serif:"Songti SC","STSong","Noto Serif SC","Source Han Serif SC",Georgia,"Times New Roman",serif;
+  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+
+  --band-h:clamp(92px,14vh,164px);      /* 封面色带高度 */
+  --wband-h:44px;                        /* 内容页色带高度 */
+  --head-h:58px;                         /* 内容页页头高度 */
+  --ease:cubic-bezier(.22,.8,.24,1);
+}
+
+*{box-sizing:border-box}
+
+/* hidden 属性必须真的隐藏得住。
+   ── 为什么需要 !important
+   浏览器默认样式里的 [hidden]{display:none} 属于「用户代理样式表」，
+   而任何作者样式里的 display（例如 .wk-topics{display:grid}）优先级都高于它 ——
+   于是设置了 hidden 的容器照样显示，「切走」的视图会叠在新视图下面。
+   本站的 .wk-topics 就是踩了这个坑：点进专题后网格还在，详情被压在它下面。 */
+[hidden]{display:none !important}
+
+html,body{margin:0;padding:0}
+html{scrollbar-gutter:stable}
+body{
+  background:var(--paper); color:var(--ink);
+  font-family:var(--sans);
+  -webkit-font-smoothing:antialiased;
+  transition:background-color .62s var(--ease);
+}
+body.lock{overflow:hidden}
+a{color:inherit;text-decoration:none}
+button,input{font-family:inherit}
+img{-webkit-user-drag:none}
+
+/* 键盘可达（P1-4）：:focus-visible 只在键盘 / 读屏导航时出现焦点环，鼠标点击不显示。
+   灯箱是深色底，环改用白色；色带段是紧贴的色块，环稍贴内一点并抬高层级避免被邻段盖住。 */
+:focus-visible{outline:2px solid var(--ink); outline-offset:3px}
+.wk-band i:focus-visible, .cv-band i:focus-visible{outline:2px solid var(--ink); outline-offset:2px; position:relative; z-index:2}
+.wk-row figure:focus-visible, .wk-mas a:focus-visible, .tp-card:focus-visible{outline-offset:3px}
+.lb :focus-visible{outline-color:#fff}
+::-webkit-scrollbar{width:9px;height:9px}
+::-webkit-scrollbar-thumb{background:rgba(0,0,0,.16);border-radius:5px}
+::-webkit-scrollbar-track{background:transparent}
+
+/* ================================================================ 封面页 */
+
+.cover{
+  position:fixed; inset:0; z-index:60; overflow:hidden;
+  --panel-w:clamp(130px,18vw,260px);
+  --veil:#FAF8F4;
+}
+.cover[hidden]{display:none}
+
+/* 莫兰迪底色：两层纯色交叉淡入。
+   不能直接过渡 #cover 的 background-color —— 它是全屏 fixed 元素，
+   那会变成 0.62 秒的连续整屏重绘；opacity 走合成层，不重绘。 */
+.cv-tint{
+  position:absolute; inset:0; z-index:0; pointer-events:none;
+  background:#FAF8F4; opacity:0;
+  transition:opacity .62s var(--ease);
+  will-change:opacity;
+}
+.cv-tint.on{opacity:1}
+
+/* 飞出的色块：从色带中被选中的那一段飞到这里，成为画面最左端的一条。
+   过渡必须声明在这个元素自己身上 —— 之前写成了 .cv-panel.anim，
+   而 JS 从未添加过 anim 类，等于没有动画（色块一直是瞬移的）。 */
+.cv-panel{
+  position:absolute; left:0; top:0; z-index:3;
+  width:var(--panel-w); height:100%;
+  transform-origin:0 0; opacity:0; pointer-events:none;
+  will-change:transform,opacity;
+  transition:transform .74s var(--ease), opacity .26s ease .5s;
+}
+.cv-panel.show{
+  opacity:1; pointer-events:auto;
+  transition:transform .74s var(--ease), opacity .2s ease;
+}
+
+/* 通栏色带：九段等宽，默认状态的主角 */
+/* D9 色带控件化：上下各一条发丝线 + 一层轻投影。
+   不改变任何颜色，只是把它从「一条色」变成「一个控件条」——
+   没有边框的色块在视觉语法里是装饰，有边线有投影的条状物才是可控的东西。
+   圆角不加：这条色带是通栏的（left:0;right:0），圆角会落在屏幕外看不见。 */
+.cv-band{
+  position:absolute; left:0; right:0;
+  top:40vh; height:var(--band-h); z-index:1;
+  display:flex;
+  border-top:1px solid rgba(0,0,0,.07);
+  border-bottom:1px solid rgba(0,0,0,.07);
+  box-shadow:0 1px 0 rgba(255,255,255,.55) inset,
+             0 14px 30px -20px rgba(0,0,0,.34);
+  transition:opacity .3s ease .05s, transform .44s var(--ease) .16s;
+}
+.cover:not(.on) .cv-band{
+  transition:opacity .34s ease .32s, transform .44s var(--ease) .16s;
+}
+/* 淡入期间不接受点击 —— 否则会点到「还看不见的色带」上 */
+.cover.on .cv-band,
+.cover.hold .cv-band{pointer-events:none}
+.cv-band i{
+  flex:1 1 0; display:block; cursor:pointer;
+  transition:opacity .26s ease, transform .26s var(--ease);
+}
+/* 悬停只做变暗对比（纯 opacity，不触发任何全屏动画）；
+   进入展示态要点击 —— 这样划过色带时画面不会闪。
+   D9 另一半：被指的那一段向上立起 4px。变暗是「排除」，上浮才是「拿起」。 */
+.cv-band:hover i{opacity:.44}
+.cv-band i:hover{opacity:1;transform:translateY(-4px)}
+.cover.on .cv-band{opacity:0;transform:translateY(-14px) scaleY(.7)}
+
+/* D5-b 首屏演示一次：八段依次浮起，形成一道从左扫到右的波纹。
+   只演一次、绝不循环 —— 循环会变成噪音，也让「高级感」打折。
+   用 animation 而不是 transition：需要在同一元素上可重播、且不依赖 hover。 */
+@keyframes bandWave{
+  0%,100%{transform:translateY(0)}
+  32%,58%{transform:translateY(-7px)}
+}
+.cv-band.wave i{animation:bandWave .92s var(--ease) both}
+
+/* 站名（2026-12-19 起为 C–Hue 定制字标 + 英文署名，见下方 .cxw / .cx-wm / .cxsub） */
+.cv-name{
+  position:absolute; left:50%; top:26vh; margin:0;
+  transform:translate(-50%,-50%); transform-origin:0 0;
+  font-family:var(--serif); font-weight:400;
+  font-size:clamp(30px,3.5vw,50px); letter-spacing:.14em;
+  white-space:nowrap;
+  transition:left .56s var(--ease), top .56s var(--ease),
+             transform .56s var(--ease), font-size .3s ease;
+}
+.cover.on .cv-name{
+  left:calc(var(--panel-w) + 32px); top:5.4vh;
+  transform:none; scale:.46;
+}
+/* 封面品牌锁定：定制字标（内联 SVG，不依赖字体）+ 英文署名一行。
+   字标宽 = 高 × 3.9356（viewBox 401.31 × 101.97）；高度随视口 clamp(36px,4.55vw,66px)。 */
+.cv-name .cxw{display:flex;flex-direction:column;align-items:center;gap:17px;letter-spacing:0}
+.cv-name .cxline{display:flex;justify-content:center;line-height:0}
+.cv-name .cx-wm{display:block;--wm-h:clamp(36px,4.55vw,66px);height:var(--wm-h);width:calc(var(--wm-h) * 3.9356);overflow:visible}
+.cv-name .cxsub{font-family:var(--sans);font-size:12.5px;letter-spacing:.4em;padding-left:.4em;color:var(--ink3);line-height:1;white-space:nowrap}
+
+/* 左下角成组容器：默认整行居中，激活后靠左、与色块对齐 */
+.cv-foot{
+  position:absolute; left:0; right:0; bottom:11vh;
+  display:flex; justify-content:center;
+  transition:left .56s var(--ease), right .56s var(--ease),
+             bottom .56s var(--ease), justify-content .2s;
+}
+.cover.on .cv-foot{
+  left:calc(var(--panel-w) + 32px); right:auto; bottom:5.5vh;
+  justify-content:flex-start;
+}
+
+/* 当前色相：贴在按钮正上方，永远不可能压到按钮 */
+.cv-now{
+  position:absolute; left:0; bottom:calc(100% + 18px);
+  opacity:0; transform:translateY(9px); pointer-events:none;
+  transition:opacity .4s ease, transform .4s var(--ease);
+  display:flex; flex-direction:column; gap:5px;
+}
+.cover.on .cv-now{opacity:1;transform:none;transition-delay:.18s}
+.cv-now-name{font-family:var(--serif);font-size:26px;letter-spacing:.1em}
+.cv-now-count{font-size:12.5px;color:var(--ink2);font-variant-numeric:tabular-nums;letter-spacing:.04em}
+.cv-now-note{font-size:11px;color:var(--ink3);margin-top:3px;letter-spacing:.02em;white-space:nowrap}
+.cv-now-note b{font-weight:500;color:var(--ink2)}
+
+/* 当前色相最佳照片：帘幕式揭示（合成层位移，不重绘） */
+.cv-photo{
+  position:absolute; left:44%; right:5%; top:5vh; bottom:5vh; z-index:2;
+  margin:0; display:flex; align-items:center; justify-content:center; overflow:hidden;
+  opacity:0; pointer-events:none;
+  transition:opacity .3s ease .4s;
+}
+.cover.on .cv-photo{opacity:1;pointer-events:auto;transition:opacity .2s ease .04s}
+/* 注意：这里不能用 grid + width/height:100%。自动尺寸的网格轨道里百分比解析不了，
+   图片会按固有尺寸铺开（实测 811×1217 超出 811×900 的容器），被 overflow 上下裁掉。
+   用 flex + max-width/max-height 才会真正等比缩放进容器。 */
+.cv-photo img{
+  display:block; max-width:100%; max-height:100%; width:auto; height:auto;
+}
+/* 帘幕：一块与底色同色的纯色块，滑走即揭示。
+   用 transform 而不是 clip-path —— clip-path 作用在近千像素的大图上时
+   每帧都要重绘，是「动效卡顿」最直接的来源；translateX 只走合成层。 */
+.cv-veil{
+  position:absolute; inset:0;
+  background:var(--veil); pointer-events:none;
+  will-change:transform;
+}
+.cv-photo.re .cv-veil{animation:veilAway .86s var(--ease) both}
+@keyframes veilAway{
+  from{transform:translateX(0)}
+  to{transform:translateX(-101%)}
+}
+
+/* 进入按钮（在 .cv-foot 内，靠 flex 排列，不再绝对定位） */
+.cv-btn{
+  border:1px solid var(--ink); background:transparent; color:var(--ink);
+  border-radius:0; padding:15px 40px; cursor:pointer;
+  font-size:13px; letter-spacing:.24em; white-space:nowrap;
+  transition:background-color .25s ease, color .25s ease,
+             padding .5s var(--ease), font-size .5s ease;
+}
+.cv-btn:hover{background:var(--ink);color:var(--paper)}
+.cover.on .cv-btn{font-size:12px;padding:12px 30px}
+
+.cv-hint{
+  position:absolute; left:50%; top:calc(40vh + var(--band-h) + 22px);
+  transform:translateX(-50%);
+  font-size:11.5px; color:var(--ink3); letter-spacing:.06em;
+  transition:opacity .3s ease; pointer-events:none;
+}
+.cover.on .cv-hint{opacity:0}
+/* 平时保持空 → 彻底不出现（它是为「连不上服务」这类错误准备的容器） */
+.cv-hint:empty{display:none}
+
+/* D1 slogan：站名正下方，一句话说清这个站的索引方式。
+   与首访提示分工不同 —— slogan 说「这是什么站」，提示说「能怎么用」。 */
+.cv-slogan{
+  position:absolute; left:50%; top:calc(26vh + 76px);
+  transform:translateX(-50%); margin:0;
+  font-size:clamp(12px,1.05vw,15px); letter-spacing:.2em;
+  color:var(--ink3); white-space:nowrap; pointer-events:none;
+  transition:opacity .3s ease;
+}
+.cover.on .cv-slogan{opacity:0}
+
+/* D11 首次访问提示一次：深色气泡浮在色带下方、箭头朝上指向色带。
+   关键：pointer-events:none —— 否则它会挡住色带下半部分，制造新的「点不到」。
+   2026-12-19 品牌改名后，色带上方依次是定制字标（最高 66px）+ 署名 + 口号，占满 26vh~40vh 之间；
+   气泡若仍放色带上方（原 top:calc(40vh - 52px)）会压住口号，所以改到色带下方，任何视口高度都不再相撞。 */
+.cv-firsttip{
+  position:absolute; left:50%; top:calc(40vh + var(--band-h) + 14px);
+  transform:translate(-50%,-8px);
+  opacity:0; pointer-events:none; z-index:4;
+  background:rgba(22,22,22,.93); color:#fff; border-radius:6px;
+  padding:9px 17px; font-size:12.5px; letter-spacing:.08em; white-space:nowrap;
+  box-shadow:0 12px 30px -16px rgba(0,0,0,.5);
+  transition:opacity .34s ease, transform .34s var(--ease);
+}
+.cv-firsttip.on{opacity:1; transform:translate(-50%,0)}
+.cv-firsttip::after{
+  content:''; position:absolute; left:50%; top:-4px; width:9px; height:9px;
+  transform:translateX(-50%) rotate(45deg); background:rgba(22,22,22,.93);
+}
+.cover.on .cv-firsttip{opacity:0}
+
+/* ================================================================ 内容页 */
+
+.works{position:relative;z-index:10;min-height:100vh}
+
+.wk-head{
+  position:sticky; top:0; z-index:31; height:var(--head-h);
+  display:flex; align-items:center; gap:20px;
+  padding:0 clamp(20px,5.4vw,92px);
+  background:rgba(255,255,255,.58);
+  backdrop-filter:blur(16px) saturate(1.15);
+  -webkit-backdrop-filter:blur(16px) saturate(1.15);
+}
+.wk-brand{
+  font-family:var(--serif); font-size:15px; letter-spacing:.14em;
+  white-space:nowrap; transition:opacity .2s ease;
+}
+.wk-brand:hover{opacity:.55}
+.wk-side{margin-left:auto;display:flex;align-items:center;gap:14px}
+/* 搜索框（P2-7）：放大镜图标 + 常驻发丝线（hover / 聚焦加深）+ 有字才出现的 ×。
+   外层 .wk-seek 负责底线与图标；清空 × 只清搜索词，不取消色相筛选（那是「显示全部」）。 */
+.wk-seek{
+  display:flex; align-items:center; gap:6px;
+  border-bottom:1px solid rgba(0,0,0,.14);
+  transition:border-color .2s ease;
+}
+.wk-seek:hover{border-bottom-color:rgba(0,0,0,.26)}
+.wk-seek:focus-within{border-bottom-color:rgba(0,0,0,.48)}
+.wk-seek-ico{flex:none; color:var(--ink3); display:block}
+.wk-seek:focus-within .wk-seek-ico{color:var(--ink2)}
+.wk-search{
+  border:0; background:transparent; outline:none;
+  padding:5px 0; font-size:12.5px; color:var(--ink); width:224px;
+  transition:width .2s ease;
+}
+.wk-search::placeholder{color:var(--ink3)}
+.wk-search:focus{width:256px}
+.wk-search-x{
+  flex:none; border:0; background:transparent; cursor:pointer;
+  width:20px; height:20px; padding:0; border-radius:50%;
+  display:inline-flex; align-items:center; justify-content:center;
+  font-size:15px; line-height:1; color:var(--ink3);
+  transition:color .2s ease, background-color .2s ease;
+}
+.wk-search-x:hover{color:var(--ink); background:rgba(0,0,0,.06)}
+.wk-clear{
+  border:1px solid var(--line); background:transparent; border-radius:20px;
+  padding:4px 12px; font-size:11.5px; color:var(--ink2); cursor:pointer;
+  transition:color .2s,border-color .2s;
+}
+.wk-clear:hover{color:var(--ink);border-color:var(--ink3)}
+.wk-count{font-size:12px;color:var(--ink2);font-variant-numeric:tabular-nums;white-space:nowrap}
+
+/* 顶端色带导航 */
+/* D9 内容页色带控件化：只加下缘发丝线与轻投影（它贴在页头下，上缘已有页头分隔线） */
+.wk-band{
+  position:sticky; top:var(--head-h); z-index:30;
+  height:var(--wband-h); display:flex;
+  border-bottom:1px solid rgba(0,0,0,.07);
+  box-shadow:0 8px 18px -16px rgba(0,0,0,.4);
+}
+.wk-band i{
+  flex:1 1 0; display:block; cursor:pointer;
+  transition:opacity .24s ease, transform .24s var(--ease);
+}
+.wk-band.dim i{opacity:.34}
+.wk-band i.on{opacity:1}
+.wk-band i:hover{transform:translateY(-3px)}
+
+/* D3 v2 色带引导气泡（2026-12-19 · P1-9 A+B）：不再占一行文字、不占布局高度。
+   A：每个会话首次进内容页，色带下方居中浮起，2.6s 自动淡出；
+   B：首次点色段筛出某色后，在刚点的色段正下方浮出「再点 XX 取消」约 2.2s。
+   与封面 D11 气泡 / D4 悬停小标签同一套视觉；小三角位置用 --caret 对准锚点，
+   位置由 app.js 的 showCue() 设置；pointer-events:none 保证不挡任何点击。 */
+.band-cue{
+  position:fixed; z-index:91; pointer-events:none; left:0; top:0;
+  display:inline-flex; align-items:center;
+  padding:9px 16px; border-radius:6px;
+  background:rgba(22,22,22,.90); color:#fff;
+  font-size:12px; letter-spacing:.06em; white-space:nowrap; line-height:1.5;
+  transform:translate(-50%,-6px); opacity:0;
+  transition:opacity .22s ease, transform .22s var(--ease);
+  box-shadow:0 12px 30px -14px rgba(0,0,0,.5);
+}
+.band-cue.on{opacity:1; transform:translate(-50%,0)}
+.band-cue::after{
+  content:''; position:absolute; left:var(--caret,50%); top:-4px; width:9px; height:9px;
+  transform:translateX(-50%) rotate(45deg); background:rgba(22,22,22,.90);
+}
+.band-cue em{font-style:normal; color:rgba(255,255,255,.62)}
+
+/* D4 悬停小标签：深色小卡片，位置由 JS 设为「该色段正下方居中」 */
+.band-tip{
+  position:fixed; z-index:90; pointer-events:none;
+  display:flex; align-items:center; gap:8px;
+  padding:7px 13px; border-radius:5px;
+  background:rgba(22,22,22,.92); color:#fff;
+  font-size:12px; letter-spacing:.06em; white-space:nowrap;
+  transform:translate(-50%,-6px); opacity:0;
+  transition:opacity .2s ease, transform .2s var(--ease);
+  box-shadow:0 12px 28px -14px rgba(0,0,0,.5);
+}
+.band-tip.on{opacity:1; transform:translate(-50%,0)}
+.band-tip::after{
+  content:''; position:absolute; left:50%; top:-4px; width:8px; height:8px;
+  transform:translateX(-50%) rotate(45deg); background:rgba(22,22,22,.92);
+}
+.band-tip i{width:9px; height:9px; border-radius:50%; display:block; flex:none}
+.band-tip b{font-weight:600}
+.band-tip span{color:rgba(255,255,255,.7)}
+
+/* 两端对齐的行 —— 每行等高、按原始比例定宽、行宽精确填满 */
+/* 内容容器：跟 Tom Hull 一样限宽居中，两侧留出大片空白 */
+.wk-flow{
+  max-width:1440px; margin:0 auto;
+  padding:clamp(40px,6.5vh,110px) clamp(20px,5.4vw,92px) 16vh;
+  --gx:16px; --gy:200px;
+}
+.wk-row{display:flex;gap:var(--gx);margin-bottom:var(--gy)}
+.wk-row:last-child{margin-bottom:0}
+.wk-row figure{
+  margin:0; flex-basis:0; min-width:0; position:relative;
+  overflow:hidden; cursor:zoom-in; background:var(--skel);
+}
+.wk-row img{
+  display:block; width:100%; height:100%; object-fit:cover;
+  opacity:0; transition:opacity .5s ease, transform .6s var(--ease);
+}
+.wk-row img.on{opacity:1}
+.wk-row figure:hover img{transform:scale(1.028)}
+
+.wk-empty{
+  padding:22vh 0; text-align:center; color:var(--ink3);
+  font-size:13px; letter-spacing:.06em; line-height:2.2;
+}
+.wk-foot{
+  text-align:center; color:var(--ink3); font-size:11px;
+  letter-spacing:.08em; padding:7vh 0 0; margin:0;
+}
+
+/* ================================================================ 灯箱 */
+
+.lb{
+  position:fixed; inset:0; z-index:200; display:none;
+  background:#0B0B0B; align-items:center; justify-content:center;
+  padding:6vh 5vw 0;
+}
+.lb.on{display:flex; overflow:hidden}
+.lb-fig{margin:0;line-height:0;display:flex;align-items:center;justify-content:center}
+#lbImg{transition:opacity .18s ease; will-change:transform; -webkit-user-select:none; user-select:none}
+/* 看原图后的缩放（2026-12-21）：仅「已看原图」状态（.lb.orig）可滚轮 / 双击缩放；放大后可拖动平移 */
+.lb.orig #lbImg{cursor:zoom-in}
+.lb.zoomed #lbImg{cursor:grab}
+.lb.dragging #lbImg{cursor:grabbing}
+.lb-zoom{
+  position:absolute; top:18px; left:50%; transform:translateX(-50%); z-index:5;
+  padding:5px 13px; border-radius:999px; background:rgba(0,0,0,.58);
+  color:rgba(255,255,255,.88); font-size:11px; letter-spacing:.08em; white-space:nowrap;
+  font-variant-numeric:tabular-nums; opacity:0; transition:opacity .22s ease; pointer-events:none;
+}
+.lb-zoom.on{opacity:1}
+.lb-fig.swapping #lbImg{opacity:0}
+.lb-fig img{
+  display:block; width:auto; height:auto;
+  max-width:90vw; max-height:82vh;
+}
+.lb.fallback .lb-fig{animation:lbIn .34s var(--ease) both}
+@keyframes lbIn{from{opacity:0;transform:scale(.965)}to{opacity:1;transform:none}}
+
+.lb-load{
+  position:absolute; bottom:calc(6vh + 62px); left:50%; transform:translateX(-50%);
+  font-size:11px; color:rgba(255,255,255,.5); letter-spacing:.1em;
+  opacity:0; transition:opacity .25s ease; pointer-events:none;
+}
+.lb-load.on{opacity:1}
+
+.lb-bar{
+  position:absolute; left:0; right:0; bottom:0; height:58px;
+  display:flex; align-items:center; gap:16px;
+  padding:0 clamp(18px,4vw,54px);
+  background:linear-gradient(to top,rgba(0,0,0,.72),rgba(0,0,0,0));
+  color:rgba(255,255,255,.8); font-size:12px;
+  transition:opacity .4s ease;
+}
+.lb-bar.hide{opacity:0;pointer-events:none}
+.lb-idx{font-variant-numeric:tabular-nums;letter-spacing:.06em;color:rgba(255,255,255,.5)}
+.lb-cap{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* P2-3：caption 拆两段 —— A 行 = 色相 · 相册(去前缀) · 日期 · 尺寸；B 行 = 相机 · 镜头 · 参数。
+   桌面并排（B 小一号、偏灰），手机各占一行（见 ≤820 块）。 */
+.lb-cap .lb-capA{display:inline}
+.lb-cap .lb-capB{display:inline; color:rgba(255,255,255,.58); font-size:11px; letter-spacing:.03em}
+.lb-cap .lb-capB::before{content:'  ·  '; color:rgba(255,255,255,.35)}
+.lb-spacer{flex:1}
+.lb-bar button{
+  border:1px solid rgba(255,255,255,.28); background:transparent;
+  color:rgba(255,255,255,.82); border-radius:20px; padding:6px 15px;
+  font-size:11.5px; cursor:pointer; transition:background-color .2s,border-color .2s;
+}
+.lb-bar button:hover{background:rgba(255,255,255,.14);border-color:rgba(255,255,255,.5)}
+
+.lb-prev,.lb-next{
+  position:absolute; top:50%; transform:translateY(-50%);
+  width:46px; height:46px; border-radius:50%; cursor:pointer;
+  border:1px solid rgba(255,255,255,.22); background:rgba(0,0,0,.3);
+  color:rgba(255,255,255,.86);
+  display:flex; align-items:center; justify-content:center;
+  transition:background-color .2s ease,border-color .2s ease;
+}
+.lb-prev{left:clamp(10px,2vw,26px)}
+.lb-next{right:clamp(10px,2vw,26px)}
+.lb-prev:hover,.lb-next:hover{background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.5)}
+
+/* 共享元素转场：让这张照片从它在网格里的位置长到屏幕中央 */
+::view-transition-group(pw-hero){
+  animation-duration:.5s;
+  animation-timing-function:cubic-bezier(.22,.8,.24,1);
+}
+
+/* ================================================================ 提示条 */
+
+.toast{
+  position:fixed; left:50%; bottom:30px; transform:translateX(-50%) translateY(calc(100% + 70px));
+  background:rgba(20,20,20,.92); color:#F5F3EF; border-radius:8px;
+  padding:11px 20px; font-size:12.5px; letter-spacing:.04em;
+  transition:transform .3s var(--ease); z-index:300; max-width:70vw; text-align:center;
+}
+.toast.on{transform:translateX(-50%) translateY(0)}
+
+/* ================================================================ 窄屏 */
+
+@media (max-width:1080px){
+  .cv-photo{left:56%;right:3%;top:9vh;bottom:9vh}
+}
+
+@media (max-width:820px){
+  :root{--band-h:74px;--wband-h:36px;--head-h:52px}
+  .cover{--panel-w:58px}
+  .cv-name{font-size:clamp(24px,6.6vw,32px);letter-spacing:.08em;top:22vh}
+  .cover.on .cv-name{left:calc(var(--panel-w) + 18px);top:3.4vh;scale:.5}
+  /* C–Hue 锁定窄屏：字标缩到 36px 高，署名只留 CHARLESHE */
+  .cv-name .cxw{gap:14px}
+  .cv-name .cxsub{font-size:9.5px;letter-spacing:.36em;padding-left:.36em}
+  .cv-name .cxsub-b{display:none}
+  .cv-now-name{font-size:19px}
+  .cv-now-note{display:none}
+  .cv-photo{left:calc(var(--panel-w) + 16px);right:14px;top:20vh;bottom:24vh;transition:opacity .3s ease .4s}
+  .cv-foot{bottom:14vh}
+  .cover.on .cv-foot{left:calc(var(--panel-w) + 18px);right:auto;bottom:6vh}
+  .cv-btn{padding:13px 28px;font-size:12px;letter-spacing:.18em}
+  .cv-now{bottom:calc(100% + 12px);gap:3px}
+  .cv-hint{width:88vw;text-align:center;top:calc(40vh + var(--band-h) + 18px);font-size:11px}
+  .cv-band{top:44vh}
+
+  .wk-head{gap:10px}
+  .wk-brand{font-size:13px;letter-spacing:.06em}
+  /* 让右侧这组撑满剩余宽度 —— 否则搜索框只有 149px 宽，
+     提示文字「搜索相册 / 日期 / 机型」会被截掉一半。 */
+  .wk-side{margin-left:12px;flex:1;min-width:0}
+  .wk-seek{flex:1;min-width:0}
+  .wk-search{width:100%;flex:1;min-width:0;font-size:12.5px}
+  .wk-search:focus{width:100%}
+  .wk-count{display:none}
+
+  /* 灯箱（P1-3 / P2-10）：底栏两行；图片区底部留出底栏高度，不再压到按钮；
+     箭头加大到 52px / 55% 底 / 45% 白边；触屏不显示「Esc」。 */
+  /* 底栏两行最高约 94px：底部留 104px，图片区只在底栏以上居中，怎么都不会压到按钮 */
+  .lb{padding:4vh 12px calc(104px + env(safe-area-inset-bottom, 0px))}
+  .lb-fig img{max-width:96vw;max-height:calc(96vh - 112px - env(safe-area-inset-bottom, 0px))}
+  .lb-load{bottom:calc(104px + env(safe-area-inset-bottom, 0px))}
+  .lb-bar{
+    height:auto; min-height:68px;
+    display:grid; grid-template-columns:auto minmax(0,1fr);
+    grid-template-areas:"idx cap" "orig close";
+    align-items:center; column-gap:12px; row-gap:8px;
+    padding:10px 16px calc(10px + env(safe-area-inset-bottom, 0px));
+    background:linear-gradient(to top,rgba(0,0,0,.88),rgba(0,0,0,.62) 58%,rgba(0,0,0,0));
+    font-size:11.5px;
+  }
+  .lb-idx{grid-area:idx; white-space:nowrap; font-size:11.5px; color:rgba(255,255,255,.66)}
+  .lb-cap{
+    grid-area:cap; max-width:none; min-width:0;
+    white-space:normal; overflow:visible; text-overflow:clip;
+    display:block; line-height:1.5; color:rgba(255,255,255,.86); letter-spacing:.02em;
+  }
+  .lb-cap .lb-capA, .lb-cap .lb-capB{
+    display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  }
+  .lb-cap .lb-capB{font-size:10.5px; line-height:1.45; color:rgba(255,255,255,.58); font-variant-numeric:tabular-nums}
+  .lb-spacer{display:none}
+  .lb-orig{grid-area:orig; justify-self:start}
+  .lb-close{grid-area:close; justify-self:end}
+  .lb-bar button{padding:7px 16px; font-size:11.5px; white-space:nowrap}
+  .lb-prev,.lb-next{
+    width:52px; height:52px;
+    background:rgba(0,0,0,.55); border-color:rgba(255,255,255,.45); color:#fff;
+  }
+  .lb-prev{left:8px}
+  .lb-next{right:8px}
+  .lb-esc{display:none}
+}
+@media (hover:none),(pointer:coarse){.lb-esc{display:none}}
+
+/* ================================================================ 无障碍 */
+
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{
+    transition-duration:.01ms !important;
+    animation-duration:.01ms !important;
+  }
+  /* 帘幕不做动画时，直接让它移开 */
+  .cv-veil{display:none}
+}
+
+
+/* ================================================================
+   可发现性改造：窄屏适配
+   （单独成块，避免动到前面已有的媒体查询）
+   ================================================================ */
+@media (max-width:820px){
+  .cv-slogan{
+    top:calc(22vh + 62px);
+    font-size:11px; letter-spacing:.16em;
+    width:92vw; text-align:center; white-space:normal; line-height:1.7;
+  }
+  .cv-firsttip{
+    top:calc(44vh + var(--band-h) + 12px);
+    font-size:11.5px; padding:8px 14px; letter-spacing:.06em;
+  }
+  .band-cue{font-size:11.5px; letter-spacing:.06em; padding:8px 14px}
+  .band-tip{font-size:11.5px; padding:6px 11px; gap:6px}
+}
+
+/* 无障碍：尊重系统的「减少动态效果」。
+   位移动画（波纹）与提示的滑入全部关闭，只留下静态的控件化外观。 */
+@media (prefers-reduced-motion:reduce){
+  .cv-band.wave i{animation:none !important}
+  .cv-firsttip{transition:opacity .01ms, transform .01ms}
+  .band-tip{transition:opacity .01ms, transform .01ms}
+}
+
+/* ================================================================ 三个板块
+   ── 为什么这三个新板块不像「另一个页面」
+   板块切换不重新加载、不换页，只是把同一个容器里的内容换掉 ——
+   这样色带、页头、搜索的状态全都保留，切换是「换内容」而不是「跳页面」。
+   版面顺序由用户定：色相精选 → 专题 → 全量图库。                       */
+
+/* 页头中间的板块导航 */
+.wk-nav{
+  display:flex; align-items:center; gap:2px;
+  margin:0 auto 0 26px; flex:0 1 auto; min-width:0;
+}
+.wk-nav button{
+  border:0; background:transparent; cursor:pointer;
+  font-size:13.5px; color:var(--ink3); letter-spacing:.02em; white-space:nowrap;
+  padding:7px 13px; border-radius:100px; line-height:1;
+  transition:color .2s var(--ease), background-color .2s var(--ease);
+}
+.wk-nav button:hover{color:var(--ink)}
+.wk-nav button.on{color:var(--ink); background:#EFECE6; font-weight:600}
+
+/* 专题板块：42 个专题的封面网格 */
+.wk-topics{
+  /* minmax(0,1fr)：1fr 默认下限是 min-content；长专题名（nowrap）会把列撑宽、窄屏溢出 */
+  display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:30px 24px;
+  max-width:1440px; margin:0 auto; padding:38px 3rem 90px;
+}
+.tp-card{cursor:pointer; display:block; background:none; border:0; padding:0; min-width:0;
+         text-align:left; width:100%; font:inherit; color:inherit;
+         text-decoration:none; -webkit-tap-highlight-color:transparent}
+.tp-card .ph{
+  position:relative; border-radius:8px; overflow:hidden;
+  background:var(--skel); aspect-ratio:4/3;
+}
+.tp-card .ph img{
+  width:100%; height:100%; object-fit:cover; display:block;
+  transition:transform .55s var(--ease);
+}
+.tp-card:hover .ph img{transform:scale(1.035)}
+.tp-card .meta{
+  display:flex; justify-content:space-between; align-items:baseline;
+  gap:10px; padding:12px 2px 0;
+}
+.tp-card .nm{font-family:var(--serif); font-size:15px; color:var(--ink); min-width:0;
+             overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.tp-card .n{font-size:12px; color:var(--ink3); flex:0 0 auto}
+
+/* 全量图库排序切换（P2-8）：极简一行，只在全量图库出现 */
+.wk-sort{
+  display:flex; justify-content:flex-end; align-items:center; gap:4px;
+  max-width:1440px; margin:0 auto; padding:16px 3rem 0;
+  font-size:11.5px; letter-spacing:.08em; color:var(--ink3);
+}
+.wk-sort > span{margin-right:4px}
+.wk-sort button{
+  border:0; background:transparent; padding:3px 8px; border-radius:6px; cursor:pointer;
+  font-size:11.5px; letter-spacing:.08em; color:var(--ink3);
+  transition:color .2s ease, background-color .2s ease;
+}
+.wk-sort button:hover{color:var(--ink)}
+.wk-sort button.on{color:var(--ink); background:#EFECE6; font-weight:600}
+
+/* 卡片 hover / 聚焦信息条（P2-8）：相册 · 年份 · 主色（data-tip 与 --dot 由 app.js 写入），
+   默认完全看不见，只在指针悬停或键盘聚焦时浮出，不改画面秩序。 */
+.wk-mas a, .wk-row figure{position:relative}
+.wk-mas a::before, .wk-row figure::before{
+  content:''; position:absolute; left:10px; bottom:11px; width:7px; height:7px; border-radius:50%;
+  background:var(--dot,#888); box-shadow:0 0 0 1.5px rgba(255,255,255,.75); z-index:3;
+  opacity:0; transition:opacity .18s ease; pointer-events:none;
+}
+.wk-mas a::after, .wk-row figure::after{
+  content:attr(data-tip); position:absolute; left:0; right:0; bottom:0; z-index:2;
+  padding:18px 22px 8px 23px; font-size:11px; letter-spacing:.03em; line-height:1.4; color:#fff;
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis; pointer-events:none;
+  background:linear-gradient(to top,rgba(0,0,0,.66),rgba(0,0,0,0));
+  opacity:0; transition:opacity .18s ease;
+}
+.wk-mas a:hover::before, .wk-mas a:focus-visible::before, .wk-row figure:hover::before, .wk-row figure:focus-visible::before{opacity:1}
+.wk-mas a:hover::after, .wk-mas a:focus-visible::after, .wk-row figure:hover::after, .wk-row figure:focus-visible::after{opacity:1}
+
+/* 全量图库：连续多列瀑布流（列高自动错落，这是「瀑布」的本义） */
+.wk-mas{
+  column-count:4; column-gap:14px;
+  max-width:1440px; margin:0 auto; padding:28px 3rem 90px;
+}
+.wk-mas a{
+  display:block; break-inside:avoid; margin:0 0 14px;
+  border-radius:6px; overflow:hidden; background:var(--skel);
+}
+.wk-mas a img{width:100%; display:block}
+
+/* 专题详情：面包屑（在页头下方，色带之上） */
+.wk-crumb{
+  display:none; align-items:center; gap:12px;
+  max-width:1440px; margin:0 auto; padding:20px 3rem 0;
+}
+.wk-crumb.on{display:flex}
+.wk-crumb button{
+  border:1px solid var(--line); background:#fff; border-radius:100px;
+  padding:5px 14px; font-size:13px; color:var(--ink2); cursor:pointer;
+  transition:.18s var(--ease); flex:0 0 auto;
+}
+.wk-crumb button:hover{color:var(--ink); border-color:rgba(0,0,0,.28)}
+.wk-crumb h2{font-family:var(--serif); font-size:20px; margin:0; font-weight:600}
+.wk-crumb .n{font-size:12.5px; color:var(--ink3)}
+
+@media (max-width:1180px){
+  .wk-mas{column-count:3}
+}
+@media (max-width:900px){
+  .wk-topics{grid-template-columns:repeat(2,minmax(0,1fr)); gap:22px 14px}
+}
+@media (max-width:820px){
+  .wk-nav{margin-left:8px; overflow-x:auto; scrollbar-width:none}
+  .wk-nav::-webkit-scrollbar{display:none}
+  .wk-nav button{padding:6px 10px; font-size:12.5px}
+  .wk-topics{padding:24px 1.1rem 70px; gap:20px 12px}
+  .wk-mas{column-count:2; column-gap:10px; padding:22px 1.1rem 70px}
+  .wk-sort{padding:12px 1.1rem 0; font-size:11px}
+  .wk-sort button{font-size:11px; padding:3px 7px}
+  .wk-mas a{margin-bottom:10px}
+  .wk-crumb{padding:16px 1.1rem 0}
+  .wk-crumb h2{font-size:17px}
+}
+
+/* ================================================================ 2026-12-19 · P0 修复
+   ① 搜索空态：专题封面（grid）与全量图库（多列）里的 .wk-empty 都要占满整宽，
+      否则会被 grid 挤进一格 / 被多列切成一条。
+   ② 窄屏页头（≤600px）：品牌 + 板块在第一行，搜索独占第二行。
+      以前一行硬塞：390 宽时搜索框只剩 4px，等于没有搜索（.wk-side 被压没）。 */
+.wk-topics .wk-empty{grid-column:1 / -1}
+.wk-mas .wk-empty{column-span:all}
+
+@media (max-width:600px){
+  :root{--head-h:94px}
+  .wk-head{
+    flex-wrap:wrap; align-content:space-between;
+    height:var(--head-h); padding:7px 16px 0; column-gap:8px; row-gap:0;
+  }
+  .wk-brand{flex:0 0 auto; font-size:12.5px; letter-spacing:.03em}
+  .wk-nav{margin:0 0 0 auto; flex:0 1 auto; overflow-x:auto}
+  .wk-nav button{padding:6px 8px; font-size:12px}
+  .wk-side{
+    flex:0 0 100%; width:100%; height:38px; margin-left:0; gap:8px;
+    border-top:1px solid var(--line2); padding-top:2px;
+  }
+  .wk-seek{flex:1 1 auto; min-width:0; height:34px}
+  .wk-search{flex:1 1 auto; width:100%; min-width:0; font-size:13px; padding:5px 0}
+  .wk-search:focus{width:100%}
+  .wk-count{display:block; font-size:11px}
+  .wk-clear{flex:none; padding:3px 10px; font-size:11px}
+}
+
+/* 2026-12-19 · 窄屏专题名：允许折两行（11 字的专题名不再被省略号截掉半句） */
+@media (max-width:600px){
+  .tp-card .meta{flex-wrap:wrap; column-gap:8px; row-gap:0}
+  .tp-card .nm{
+    white-space:normal; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2;
+    line-height:1.36;
+  }
+}
+
+/* ================================================================ 2026-12-19 · 品牌 C–Hue
+   方向 B 图形标（取景框 C + 对焦红点）+ 定制字标 + 署名 charleshe。
+   图形本体在 index.html 页首 <svg class="cx-defs"> 里定义一次（#cx-wm / #cx-mark），
+   封面字标与页头锁定都通过 <use> 复用，所以这里只负责尺寸与排布。
+   字标 viewBox 401.31 × 101.97 → 宽 = 高 × 3.9356；页头大写高 17px → 高 17.33px / 宽 68.2px。 */
+.wk-brand{display:inline-flex;align-items:center}
+.cx-lock{display:inline-flex;align-items:center;gap:11px;color:var(--ink)}
+.cx-lock .cx-m{display:block;flex:none;width:27px;height:27px}
+.cx-lock .cx-w{display:block;flex:none;width:68.2px;height:17.33px}
+.cx-lock .cx-sep{width:1px;height:20px;background:#D9D3C8;margin:0 3px 0 2px;display:inline-block}
+.cx-lock .cx-by{font-family:var(--sans);font-size:11px;letter-spacing:.18em;color:var(--ink3);white-space:nowrap;line-height:1}
+@media (max-width:820px){
+  .cx-lock{gap:8px}
+}
+@media (max-width:600px){
+  /* 窄屏页头把位置让给三个栏目与搜索框：只留图形标 + 定制字标 */
+  .cx-lock .cx-sep,.cx-lock .cx-by{display:none}
+}
+
+
+/* ===================== V2 版权 / 原图提示（试点新增） ===================== */
+.site-legal{
+  max-width:860px; margin:6vh auto 0; padding:18px 16px 0; border-top:1px solid var(--line, rgba(0,0,0,.1));
+  text-align:center; color:var(--ink3, #9C978E); font-size:11px; line-height:1.9; letter-spacing:.04em;
+  display:flex; flex-direction:column; align-items:center; gap:2px;
+}
+.site-legal a{color:var(--ink2, #6E6A63); text-decoration:underline; text-underline-offset:3px}
+.site-legal a:hover{color:var(--ink, #1A1A1A)}
+.lb-cap .lb-capC{display:inline; color:rgba(255,255,255,.52); font-size:10.5px; letter-spacing:.02em}
+.lb-cap .lb-capC::before{content:'  ·  '; color:rgba(255,255,255,.3)}
+.v2-notice{position:fixed; inset:0; z-index:400; display:flex; align-items:center; justify-content:center; padding:22px;
+  background:rgba(10,9,8,.62); font-family:"Microsoft YaHei","PingFang SC",system-ui,sans-serif}
+.v2-notice-box{width:min(470px,100%); background:#FAF8F4; color:#1A1A1A; border-radius:14px; padding:24px 24px 18px;
+  box-shadow:0 24px 70px rgba(0,0,0,.35)}
+.v2-notice-box h3{margin:0 0 10px; font-family:"Noto Serif SC","Songti SC",STSong,Georgia,serif; font-weight:500; font-size:20px}
+.v2-notice-box p{margin:0 0 10px; color:#5B5750; font-size:13px; line-height:1.85}
+.v2-notice-box p b{color:#1A1A1A}
+.v2-notice-box .v2-notice-more a{color:#1A1A1A; font-size:12.5px; text-decoration:underline; text-underline-offset:3px}
+.v2-notice-acts{display:flex; justify-content:flex-end; gap:8px; margin-top:16px}
+.v2-btn{height:34px; padding:0 14px; border-radius:8px; border:1px solid rgba(0,0,0,.14); background:#fff; color:#1A1A1A;
+  font-size:13px; cursor:pointer; font-family:inherit}
+.v2-btn:hover{border-color:rgba(0,0,0,.3)}
+.v2-btn.pri{background:#1A1A1A; border-color:#1A1A1A; color:#FAF8F4}
+@media (max-width:820px){
+  .lb{padding-bottom:calc(150px + env(safe-area-inset-bottom,0px))}
+  .lb-fig img{max-height:calc(96vh - 162px - env(safe-area-inset-bottom,0px))}
+  .lb-load{bottom:calc(150px + env(safe-area-inset-bottom,0px))}
+  .lb-cap .lb-capC{display:block; font-size:10px; line-height:1.45; color:rgba(255,255,255,.5); margin-top:2px}
+  .lb-cap .lb-capC::before{content:''}
+  .site-legal{font-size:10.5px; padding-left:18px; padding-right:18px}
+}
