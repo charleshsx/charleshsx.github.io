@@ -260,6 +260,7 @@
         hue: p.hue, chroma: p.chroma, tone: p.tone,
         camera: p.camera, lens: p.lens, iso: p.iso, f: p.f,
         shutter: p.shutter, focal: p.focal, ext: p.ext, mb: p.mb,
+        orig: p.orig || '', orig_bytes: p.orig_bytes || null,
         palette: p.palette || null
       };
     });
