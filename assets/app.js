@@ -1601,34 +1601,6 @@
 
   /* ============================================================ 事件 */
 
-  /* ===== V2 原图版权提示（试点：静态版首次看原图时确认一次） ===== */
-  var ORIG_NOTICE_KEY = 'chue_orig_notice_v1';
-  function origNoticeSeen() {
-    try { return localStorage.getItem(ORIG_NOTICE_KEY) === '1'; } catch (e) { return false; }
-  }
-  function showOrigNotice(onOk) {
-    var box = document.createElement('div');
-    box.className = 'v2-notice';
-    box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true');
-    box.innerHTML = '<div class="v2-notice-box">' +
-      '<h3>查看原图 · 版权提示</h3>' +
-      '<p>本站作品均由 <b>何思贤（charleshe）</b> 创作并保留全部权利。原图仅供<b>个人非商业浏览</b>；' +
-      '未经书面许可，请勿商用、二次修改、去除水印或署名、批量转载，或用于 AI 模型训练。</p>' +
-      '<p class="v2-notice-more"><a href="copyright.html" target="_blank" rel="noopener">查看完整版权声明 ↗</a></p>' +
-      '<div class="v2-notice-acts"><button type="button" class="v2-btn" data-v2-cancel>取消</button>' +
-      '<button type="button" class="v2-btn pri" data-v2-ok>我已了解，继续看原图</button></div></div>';
-    document.body.appendChild(box);
-    var close = function () { if (box.parentNode) box.parentNode.removeChild(box); };
-    box.addEventListener('click', function (ev) {
-      if (ev.target === box) { close(); return; }
-      if (ev.target.closest('[data-v2-cancel]')) { close(); return; }
-      if (ev.target.closest('[data-v2-ok]')) {
-        try { localStorage.setItem(ORIG_NOTICE_KEY, '1'); } catch (er) { }
-        close(); onOk();
-      }
-    });
-  }
-
   document.addEventListener('click', function (e) {
     var t = e.target.closest ? e.target.closest('.wk-row figure[data-id], .wk-mas a[data-id]') : null;
     if (t) { openLb(parseInt(t.dataset.id, 10), t.querySelector('img')); return; }
@@ -1638,10 +1610,7 @@
     if (e.target.closest('#lbClose')) { closeLb(); return; }
     if (e.target.closest('#lbOrig')) {
       var p = S.lbList[S.lbIndex];
-      if (p && !S.orig) {
-        if (STATIC && !origNoticeSeen()) showOrigNotice(function () { loadOriginal(p); });
-        else loadOriginal(p);
-      }
+      if (p && !S.orig) loadOriginal(p);
       return;
     }
     if (e.target.closest('#lbFig') || e.target.closest('#lbBar')) return;   // 点照片或信息条不关闭
